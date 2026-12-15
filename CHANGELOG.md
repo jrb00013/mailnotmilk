@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Docs + scripts: type into one named Windows Terminal tab from WSL.** New `scripts/wt-send.sh` and `scripts/wt-send-to-tab.ps1` select a tab by a title substring, require exactly one match, verify the tab is selected and its window is in the foreground, and only then send keystrokes (special characters escaped). `--dry-run` and `--list` change nothing. `docs/wsl-terminal-tab-input.md` explains why `/dev/pts` writes, `TIOCSTI`, and peer messages do not work, and why this does. No user, host, or session names are hardcoded.
+
 - **Fix: ChatGPT Cloudflare / headless connect path.** `browser_connect` no longer falls back to a dead `extension` mode when the extension is offline. Auto mode is now: live extension → **start CDP Chrome if needed** → headed Playwright + system Chrome. Default `headless` is **false** (headless Chromium is what tripped Cloudflare). On CF while headless/launch, send/open/extract auto-recover via headed CDP Chrome. Clearer composer-missing errors when the guest UI is still loading.
 
 - **Fix: the MCP server advertised version `1.5.0` while the package was `1.6.6`.** It was a hand-written literal, so it drifted as soon as the package was bumped. `src/version.js` now reads `package.json` once and every reporter uses it; a new test also pins the extension manifest to the same version so the two cannot drift again.
