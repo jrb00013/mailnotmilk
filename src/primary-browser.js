@@ -20,6 +20,7 @@ import { join } from "node:path";
 import { homedir, platform, tmpdir } from "node:os";
 import { mkdtempSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import { wslChromeUserDataDirs } from "./wsl.js";
 
 /** Candidate user-data roots for daily Chrome (not mailnotmilk CDP). */
 export function findPrimaryChromeUserDataDirs() {
@@ -49,6 +50,9 @@ export function findPrimaryChromeUserDataDirs() {
             join(home, ".config/chromium"),
             join(home, "snap/chromium/common/chromium"),
           ];
+
+  // WSL: the daily signed-in Chrome is usually the Windows one.
+  candidates.push(...wslChromeUserDataDirs());
 
   return candidates.filter((p) => p && existsSync(join(p, "Local State")));
 }

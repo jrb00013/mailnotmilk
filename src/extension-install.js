@@ -25,6 +25,7 @@ import { spawn, execFileSync, execSync, spawnSync } from "node:child_process";
 import { createHash, generateKeyPairSync, createPrivateKey, createPublicKey } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { dataDir, ensureDataDir } from "./paths.js";
+import { wslChromeExeCandidates } from "./wsl.js";
 
 const PKG_EXT = join(dirname(fileURLToPath(import.meta.url)), "..", "extension");
 
@@ -49,6 +50,7 @@ function findChromeBin() {
             "/usr/bin/chromium",
             "/usr/bin/chromium-browser",
             "/snap/bin/chromium",
+            ...wslChromeExeCandidates(),
           ];
   for (const c of candidates) {
     if (c && existsSync(c)) return c;

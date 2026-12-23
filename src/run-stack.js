@@ -17,6 +17,15 @@ import { dirname, join } from "node:path";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dataDir } from "./paths.js";
+import {
+  isWsl,
+  pickWindowsBrowser,
+  stageExtensionForWindows,
+  launchWindowsBrowserWithExtension,
+  cloneSignedInProfile,
+  launchClonedBrowserCdp,
+  waitForCdp,
+} from "./wsl.js";
 
 export async function cdpAvailable(cdpUrl = "http://127.0.0.1:9222") {
   return cdpUp(cdpUrl);
@@ -126,10 +135,32 @@ export async function runStack(opts = {}) {
     if (!(st.connected || st.lastHello)) {
       // Extension not talking yet — launch Chrome with --load-extension now
       try {
-        launchChromeWithExtension(extDir, {
-          url: siteHomeUrl(site),
-          chromeBin: extInfo?.chromeBin || null,
-        });
+        const wantWin = isWsl() && opts.wslWindows !== false;
+        const winBr = wantWin ? pickWindowsBrowser(opts.windowsBrowser) : null;
+        if (winBr) {
+          const staged = stageExtensionForWindows(extDir);
+          console.error(
+            `browser: WSL → using Windows ${winBr.label}` +
+              `${winBr.running ? " (running, signed in)" : ""}; extension staged at ${staged.winPath}`
+          );
+          const r = launchWindowsBrowserWithExtension(winBr, staged.winPath, {
+            url: siteHomeUrl(site),
+            restart: Boolean(opts.restartBrowser),
+          });
+          if (!r.ok) console.error(`browser: ${r.reason}`);
+          else
+            console.error(
+              "browser: if the extension stays silent, Chrome/Edge disabled it as an unpacked extension " +
+                "(Chrome 139+ removed --load-extension; Edge needs Developer mode). Open " +
+                `${winBr.id === "edge" ? "edge" : "chrome"}://extensions, turn on Developer mode, ` +
+                `then Load unpacked / enable it once: ${staged.winPath}`
+            );
+        } else {
+          launchChromeWithExtension(extDir, {
+            url: siteHomeUrl(site),
+            chromeBin: extInfo?.chromeBin || null,
+          });
+        }
         console.error(
           "browser: waiting for extension hello (open any AI tab; click Use this tab if needed)…"
         );
@@ -151,6 +182,38 @@ export async function runStack(opts = {}) {
       console.error(
         "browser: extension still silent — fully quit Chrome and reopen via your shortcut, then retry ./run.sh"
       );
+    }
+  }
+
+  // WSL: reuse the user's signed-in Windows browser by cloning its profile into a
+  // debuggable dir (default on in WSL; opt out with --no-clone-profile).
+  if (!attached && isWsl() && opts.wslWindows !== false && opts.cloneProfile !== false) {
+    try {
+      const winBr = pickWindowsBrowser(opts.windowsBrowser);
+      if (winBr?.userData) {
+        if (winBr.running) {
+          if (!opts.restartBrowser) {
+            console.error(`browser: ${winBr.label} is open; re-run with --restart-browser to clone its signed-in profile`);
+          } else {
+            const { execFileSync } = await import("node:child_process");
+            execFileSync("taskkill.exe", ["/IM", winBr.proc, "/F"], { stdio: "ignore" });
+            await new Promise((r) => setTimeout(r, 2000));
+          }
+        }
+        if (!winBr.running || opts.restartBrowser) {
+          const c = cloneSignedInProfile(winBr, { force: Boolean(opts.recloneProfile) });
+          const l = launchClonedBrowserCdp(winBr, { port: 9222, url: siteHomeUrl(site) });
+          console.error(`browser: WSL → ${winBr.label} on cloned signed-in profile (${c.reused ? "reused" : "copied"}), CDP ${l.cdpUrl}`);
+          if (await waitForCdp(l.cdpUrl)) {
+            await browser.browserConnect({ browser: "chrome", mode: "cdp", cdpUrl: l.cdpUrl, headless: false });
+            attached = true;
+          } else {
+            console.error("browser: CDP port not reachable from WSL (needs WSL localhost forwarding / mirrored networking)");
+          }
+        }
+      }
+    } catch (err) {
+      console.error(`browser: profile clone failed: ${err.message}`);
     }
   }
 

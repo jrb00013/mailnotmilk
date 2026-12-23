@@ -70,3 +70,25 @@ Paste the block into Claude Code.
 ## License
 
 MIT
+
+## WSL: drive your signed-in Windows browser
+
+On WSL, `mailnotmilk run` detects the Windows browser you are signed into (Chrome, Edge or Brave; running one wins). Chrome 139+ ignores `--load-extension` and refuses `--remote-debugging-port` on the default profile, so the default path is:
+
+1. Copy your profile (Local State + `Default`, no caches) to `C:\Users\<you>\.mailnotmilk\browser-profile`. The browser must be closed for this, hence `--restart-browser`.
+2. Launch the browser on that copy with a debugging port (9222).
+3. Attach over CDP and drive the site.
+
+Edge/Brave loaded with the staged extension (`C:\Users\<you>\.mailnotmilk\extension`) is the fallback; Edge disables unpacked extensions until Developer mode is on.
+
+| Flag | Effect |
+|------|--------|
+| `--win-browser auto\|chrome\|edge\|brave` | Pick the Windows browser (env `MAILNOTMILK_WIN_BROWSER`) |
+| `--restart-browser` | Close the running browser (tabs restored on next start) so the profile can be copied |
+| `--no-clone-profile` | Skip the profile copy; use the extension path only |
+| `--reclone-profile` | Re-copy the profile (refreshes the login) |
+| `--no-wsl-windows` | Ignore Windows browsers; use Linux Chrome/CDP |
+
+Known limit: in WSL2 NAT networking, `127.0.0.1:9222` on Windows is not reachable from WSL (`localhostForwarding` only goes the other way). Use `networkingMode=mirrored` in `.wslconfig`, or relay the port. Tested 12/23: profile copy and Windows-side CDP work; the WSL-side connection needs one of those.
+
+Windows cookies are DPAPI-encrypted, so logins are reused by copying the profile on the same Windows user, never by decrypting cookies from Linux.
