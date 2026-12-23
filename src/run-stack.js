@@ -145,6 +145,13 @@ export async function runStack(opts = {}) {
             restart: Boolean(opts.restartBrowser),
           });
           if (!r.ok) console.error(`browser: ${r.reason}`);
+          else
+            console.error(
+              "browser: if the extension stays silent, Chrome/Edge disabled it as an unpacked extension " +
+                "(Chrome 139+ removed --load-extension; Edge needs Developer mode). Open " +
+                `${winBr.id === "edge" ? "edge" : "chrome"}://extensions, turn on Developer mode, ` +
+                `then Load unpacked / enable it once: ${staged.winPath}`
+            );
         } else {
           launchChromeWithExtension(extDir, {
             url: siteHomeUrl(site),
