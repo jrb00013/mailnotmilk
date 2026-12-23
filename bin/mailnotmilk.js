@@ -254,6 +254,8 @@ program
   .option("--cdp-url <url>", "Chrome CDP URL", "http://127.0.0.1:9222")
   .option("--win-browser <b>", "WSL: Windows browser to drive: auto|chrome|edge|brave", "auto")
   .option("--restart-browser", "WSL opt-in: close the running Windows browser and reopen it with the extension (tabs restored)")
+  .option("--no-clone-profile", "WSL: do not clone the signed-in profile for CDP")
+  .option("--reclone-profile", "WSL: re-copy the signed-in profile")
   .option("--no-wsl-windows", "WSL opt-out: do not use the Windows browser")
   .action(async (opts) => {
     const { runStack } = await import("../src/run-stack.js");
@@ -271,6 +273,8 @@ program
       windowsBrowser: opts.winBrowser,
       restartBrowser: Boolean(opts.restartBrowser),
       wslWindows: opts.wslWindows !== false,
+      cloneProfile: opts.cloneProfile !== false,
+      recloneProfile: Boolean(opts.recloneProfile),
       useSession: opts.session !== false,
       openBrowser: Boolean(opts.open),
     });

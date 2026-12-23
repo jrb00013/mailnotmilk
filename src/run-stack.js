@@ -22,6 +22,9 @@ import {
   pickWindowsBrowser,
   stageExtensionForWindows,
   launchWindowsBrowserWithExtension,
+  cloneSignedInProfile,
+  launchClonedBrowserCdp,
+  waitForCdp,
 } from "./wsl.js";
 
 export async function cdpAvailable(cdpUrl = "http://127.0.0.1:9222") {
@@ -179,6 +182,38 @@ export async function runStack(opts = {}) {
       console.error(
         "browser: extension still silent — fully quit Chrome and reopen via your shortcut, then retry ./run.sh"
       );
+    }
+  }
+
+  // WSL: reuse the user's signed-in Windows browser by cloning its profile into a
+  // debuggable dir (default on in WSL; opt out with --no-clone-profile).
+  if (!attached && isWsl() && opts.wslWindows !== false && opts.cloneProfile !== false) {
+    try {
+      const winBr = pickWindowsBrowser(opts.windowsBrowser);
+      if (winBr?.userData) {
+        if (winBr.running) {
+          if (!opts.restartBrowser) {
+            console.error(`browser: ${winBr.label} is open; re-run with --restart-browser to clone its signed-in profile`);
+          } else {
+            const { execFileSync } = await import("node:child_process");
+            execFileSync("taskkill.exe", ["/IM", winBr.proc, "/F"], { stdio: "ignore" });
+            await new Promise((r) => setTimeout(r, 2000));
+          }
+        }
+        if (!winBr.running || opts.restartBrowser) {
+          const c = cloneSignedInProfile(winBr, { force: Boolean(opts.recloneProfile) });
+          const l = launchClonedBrowserCdp(winBr, { port: 9222, url: siteHomeUrl(site) });
+          console.error(`browser: WSL → ${winBr.label} on cloned signed-in profile (${c.reused ? "reused" : "copied"}), CDP ${l.cdpUrl}`);
+          if (await waitForCdp(l.cdpUrl)) {
+            await browser.browserConnect({ browser: "chrome", mode: "cdp", cdpUrl: l.cdpUrl, headless: false });
+            attached = true;
+          } else {
+            console.error("browser: CDP port not reachable from WSL (needs WSL localhost forwarding / mirrored networking)");
+          }
+        }
+      }
+    } catch (err) {
+      console.error(`browser: profile clone failed: ${err.message}`);
     }
   }
 

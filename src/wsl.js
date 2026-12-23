@@ -205,3 +205,73 @@ export function launchWindowsBrowserWithExtension(
   child.unref();
   return { ok: true, pid: child.pid, restarted: Boolean(running) };
 }
+
+// ---------------------------------------------------------------------------
+// Signed-in profile clone + CDP launch (no manual steps)
+// Chrome 136+ refuses --remote-debugging-port on the *default* user-data dir,
+// and 139+ dropped --load-extension. A copy of the profile in another
+// directory keeps the Google login (same Windows user) and may be debugged.
+// ---------------------------------------------------------------------------
+const SKIP_DIRS = [
+  "Cache", "Code Cache", "GPUCache", "Service Worker", "Media Cache",
+  "DawnCache", "GrShaderCache", "ShaderCache", "Crashpad",
+];
+
+export function clonedProfileDir() {
+  const home = windowsUserHomes()[0];
+  if (!home) throw new Error("no Windows user home under /mnt/c/Users");
+  return join(home, ".mailnotmilk", "browser-profile");
+}
+
+/** Copy Local State + one profile (default "Default") from the signed-in browser. Browser must be closed. */
+export function cloneSignedInProfile(br, { profile = "Default", force = false } = {}) {
+  if (!br?.userData) throw new Error(`${br?.label || "browser"} has no user-data dir`);
+  const dest = clonedProfileDir();
+  if (existsSync(join(dest, profile, "Cookies")) && !force) return { dest, reused: true };
+  if (psRunning(br.proc)) throw new Error(`${br.label} must be closed to copy its profile (use --restart-browser)`);
+  const src = br.userData;
+  mkdirSync(join(dest, profile), { recursive: true });
+  cpSync(join(src, "Local State"), join(dest, "Local State"));
+  const w = toWindowsPath;
+  try {
+    execFileSync(
+      "robocopy.exe",
+      [w(join(src, profile)), w(join(dest, profile)), "/E", "/NFL", "/NDL", "/NJH", "/NJS", "/NP", "/XD", ...SKIP_DIRS],
+      { stdio: "ignore", timeout: 300000 }
+    );
+  } catch (e) {
+    // robocopy exit codes 0-7 mean success (bit flags); node throws on non-zero
+    if (!(typeof e.status === "number" && e.status < 8)) throw e;
+  }
+  return { dest, reused: false };
+}
+
+/** Launch the browser on the cloned profile with a CDP port. */
+export function launchClonedBrowserCdp(br, { port = 9222, url = null, profile = "Default" } = {}) {
+  const dest = clonedProfileDir();
+  const args = [
+    `--user-data-dir=${toWindowsPath(dest)}`,
+    `--profile-directory=${profile}`,
+    `--remote-debugging-port=${port}`,
+    "--no-first-run",
+    "--no-default-browser-check",
+  ];
+  if (url) args.push(url);
+  const child = spawn(br.exe, args, { detached: true, stdio: "ignore" });
+  child.unref();
+  return { ok: true, pid: child.pid, cdpUrl: `http://127.0.0.1:${port}` };
+}
+
+export async function waitForCdp(cdpUrl, timeoutMs = 20000) {
+  const end = Date.now() + timeoutMs;
+  while (Date.now() < end) {
+    try {
+      const r = await fetch(`${cdpUrl}/json/version`, { signal: AbortSignal.timeout(1500) });
+      if (r.ok) return true;
+    } catch {
+      /* not up yet */
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  return false;
+}
