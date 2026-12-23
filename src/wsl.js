@@ -3,7 +3,8 @@
  * Chrome is usually the Windows one. Find its profile and chrome.exe through
  * the /mnt/<drive> mounts.
  */
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, cpSync, mkdirSync, rmSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
 import { join } from "node:path";
 import { platform } from "node:os";
 
@@ -62,4 +63,145 @@ export function wslChromeExeCandidates() {
     out.push(join(home, "AppData/Local/Google/Chrome/Application/chrome.exe"));
   }
   return out;
+}
+
+// ---------------------------------------------------------------------------
+// Windows browser selection + extension staging (WSL)
+// ---------------------------------------------------------------------------
+
+const WIN_BROWSERS = [
+  {
+    id: "chrome",
+    label: "Google Chrome",
+    proc: "chrome.exe",
+    exes: [
+      "/mnt/c/Program Files/Google/Chrome/Application/chrome.exe",
+      "/mnt/c/Program Files (x86)/Google/Chrome/Application/chrome.exe",
+    ],
+    userData: "AppData/Local/Google/Chrome/User Data",
+    localExe: "AppData/Local/Google/Chrome/Application/chrome.exe",
+  },
+  {
+    id: "edge",
+    label: "Microsoft Edge",
+    proc: "msedge.exe",
+    exes: [
+      "/mnt/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
+      "/mnt/c/Program Files/Microsoft/Edge/Application/msedge.exe",
+    ],
+    userData: "AppData/Local/Microsoft/Edge/User Data",
+  },
+  {
+    id: "brave",
+    label: "Brave",
+    proc: "brave.exe",
+    exes: [
+      "/mnt/c/Program Files/BraveSoftware/Brave-Browser/Application/brave.exe",
+      "/mnt/c/Program Files (x86)/BraveSoftware/Brave-Browser/Application/brave.exe",
+    ],
+    userData: "AppData/Local/BraveSoftware/Brave-Browser/User Data",
+    localExe: "AppData/Local/BraveSoftware/Brave-Browser/Application/brave.exe",
+  },
+];
+
+function psRunning(proc) {
+  try {
+    const out = execFileSync("tasklist.exe", ["/FI", `IMAGENAME eq ${proc}`, "/NH"], {
+      encoding: "utf8",
+      timeout: 15000,
+    });
+    return out.split(/\r?\n/).filter((l) => l.toLowerCase().includes(proc)).length;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Windows browsers installed + their signed-in profile + whether running.
+ * Sorted: running first (that is the one the user is signed into right now),
+ * then chrome, edge, brave.
+ */
+export function detectWindowsBrowsers() {
+  if (!isWsl()) return [];
+  const homes = windowsUserHomes();
+  const found = [];
+  for (const b of WIN_BROWSERS) {
+    let exe = b.exes.find((p) => existsSync(p)) || null;
+    if (!exe && b.localExe) {
+      for (const h of homes) {
+        const p = join(h, b.localExe);
+        if (existsSync(p)) exe = p;
+      }
+    }
+    if (!exe) continue;
+    const userData =
+      homes.map((h) => join(h, b.userData)).find((p) => existsSync(join(p, "Local State"))) || null;
+    found.push({ id: b.id, label: b.label, exe, userData, running: psRunning(b.proc), proc: b.proc });
+  }
+  const order = { chrome: 0, edge: 1, brave: 2 };
+  return found.sort((a, b) => (b.running > 0) - (a.running > 0) || order[a.id] - order[b.id]);
+}
+
+/** Pick a browser: explicit id, else $MAILNOTMILK_WIN_BROWSER, else auto (running + has profile first). */
+export function pickWindowsBrowser(pref = null) {
+  const want = (pref || process.env.MAILNOTMILK_WIN_BROWSER || "auto").toLowerCase();
+  const all = detectWindowsBrowsers();
+  if (want !== "auto") return all.find((b) => b.id === want) || null;
+  return all.find((b) => b.userData) || all[0] || null;
+}
+
+export function toWindowsPath(p) {
+  return execFileSync("wslpath", ["-w", p], { encoding: "utf8" }).trim();
+}
+
+/** Copy the extension to the Windows side so chrome.exe can load it. */
+export function stageExtensionForWindows(srcDir) {
+  const home = windowsUserHomes()[0];
+  if (!home) throw new Error("no Windows user home found under /mnt/c/Users");
+  const dest = join(home, ".mailnotmilk", "extension");
+  rmSync(dest, { recursive: true, force: true });
+  mkdirSync(dest, { recursive: true });
+  cpSync(srcDir, dest, { recursive: true });
+  return { wslPath: dest, winPath: toWindowsPath(dest) };
+}
+
+/**
+ * Start (or restart, only when opted in) a Windows browser with the extension.
+ * Chrome ignores --load-extension when it is already running, and Chrome 137+
+ * ignores it entirely unless DisableLoadExtensionCommandLineSwitch is off.
+ */
+export function launchWindowsBrowserWithExtension(
+  br,
+  winExtPath,
+  { url = null, restart = false } = {}
+) {
+  const running = psRunning(br.proc);
+  if (running && !restart) {
+    return {
+      ok: false,
+      needsRestart: true,
+      reason:
+        `${br.label} is already running; it would ignore --load-extension. ` +
+        `Re-run with --restart-browser (closes it, reopens your tabs), or load the folder once via ` +
+        `${br.id === "edge" ? "edge" : br.id}://extensions → Developer mode → Load unpacked → ${winExtPath}`,
+    };
+  }
+  if (running && restart) {
+    try {
+      execFileSync("taskkill.exe", ["/IM", br.proc, "/F"], { stdio: "ignore", timeout: 20000 });
+    } catch {
+      /* may already be gone */
+    }
+  }
+  const args = [
+    `--load-extension=${winExtPath}`,
+    "--disable-features=DisableLoadExtensionCommandLineSwitch",
+    "--no-first-run",
+    "--no-default-browser-check",
+  ];
+  if (running && restart) args.push("--restore-last-session");
+  if (url) args.push(url);
+  const child = spawn(br.exe, args, { detached: true, stdio: "ignore" });
+  child.unref();
+  return { ok: true, pid: child.pid, restarted: Boolean(running) };
 }

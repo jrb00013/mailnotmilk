@@ -17,6 +17,12 @@ import { dirname, join } from "node:path";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dataDir } from "./paths.js";
+import {
+  isWsl,
+  pickWindowsBrowser,
+  stageExtensionForWindows,
+  launchWindowsBrowserWithExtension,
+} from "./wsl.js";
 
 export async function cdpAvailable(cdpUrl = "http://127.0.0.1:9222") {
   return cdpUp(cdpUrl);
@@ -126,10 +132,25 @@ export async function runStack(opts = {}) {
     if (!(st.connected || st.lastHello)) {
       // Extension not talking yet — launch Chrome with --load-extension now
       try {
-        launchChromeWithExtension(extDir, {
-          url: siteHomeUrl(site),
-          chromeBin: extInfo?.chromeBin || null,
-        });
+        const wantWin = isWsl() && opts.wslWindows !== false;
+        const winBr = wantWin ? pickWindowsBrowser(opts.windowsBrowser) : null;
+        if (winBr) {
+          const staged = stageExtensionForWindows(extDir);
+          console.error(
+            `browser: WSL → using Windows ${winBr.label}` +
+              `${winBr.running ? " (running, signed in)" : ""}; extension staged at ${staged.winPath}`
+          );
+          const r = launchWindowsBrowserWithExtension(winBr, staged.winPath, {
+            url: siteHomeUrl(site),
+            restart: Boolean(opts.restartBrowser),
+          });
+          if (!r.ok) console.error(`browser: ${r.reason}`);
+        } else {
+          launchChromeWithExtension(extDir, {
+            url: siteHomeUrl(site),
+            chromeBin: extInfo?.chromeBin || null,
+          });
+        }
         console.error(
           "browser: waiting for extension hello (open any AI tab; click Use this tab if needed)…"
         );

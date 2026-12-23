@@ -70,3 +70,15 @@ Paste the block into Claude Code.
 ## License
 
 MIT
+
+## WSL: drive your signed-in Windows browser
+
+On WSL, `mailnotmilk run` detects the Windows browser you are signed into (Chrome, Edge or Brave; running one wins), stages the extension at `C:\Users\<you>\.mailnotmilk\extension`, and launches it with `--load-extension`. Opt-in flags:
+
+| Flag | Effect |
+|------|--------|
+| `--win-browser auto\|chrome\|edge\|brave` | Pick the Windows browser (env `MAILNOTMILK_WIN_BROWSER`) |
+| `--restart-browser` | Close the running browser and reopen it with the extension, restoring tabs. Without it a running browser is left alone (it would ignore `--load-extension`); you get the one-time "Load unpacked" path instead |
+| `--no-wsl-windows` | Ignore Windows browsers; use Linux Chrome/CDP |
+
+Windows cookies are DPAPI-encrypted, so logins are reused by running the extension inside the real browser rather than copying cookies.
